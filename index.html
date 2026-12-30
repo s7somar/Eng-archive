@@ -237,8 +237,6 @@ function home(v){
     v.append(card('y'+y.id,tap(()=>goto({year:y.id}),ico('cap',color),body(y.name,txt('span',y.desc||'','mute small'),el('span',{style:'display:block'},badge(subsIn(y.id,null).length+' مادة'),y.noDept?null:badge('الأقسام'))),icon('next')),
       yearFields(y),x=>setSite({years:years().map(o=>o.id===y.id?{...o,...x}:o)}),()=>delYear(y.id),'year','--c:'+color))});
   v.append(el('div',{className:'card'},tap(()=>goto({projects:true}),ico('factory','var(--green)'),body('مشروعات التخرج',el('span',{className:'mute small',textContent:'مشروعات كل قسم'})),icon('next'))));
-  const recent=[...data.files].sort((a,b)=>(b.at||0)-(a.at||0)).slice(0,4);
-  if(recent.length){heading(v,'أضيف حديثاً');recent.forEach(f=>v.append(fileCard(f,true)))}
 }
 function deptGrid(v,pickDept,count){
   adder(v,'إضافة قسم','newdept',deptFields(),x=>add('departments',x));
