@@ -62,7 +62,7 @@ nav button{border:0;background:none;padding:10px 0 8px;font-size:.78rem;color:va
 nav button[aria-current=page]{color:var(--amber);font-weight:800}
 #msg{position:fixed;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:16px;right:16px;margin:auto;max-width:528px;background:var(--red);color:var(--on);font-weight:700;border-radius:14px;padding:8px 14px;z-index:5}
 #msg:empty{display:none}
-.dl{display:block;text-align:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:14px;color:var(--blue);text-decoration:none;font-weight:700}
+html{scrollbar-width:none}::-webkit-scrollbar{display:none}
 </style>
 </head>
 <body>
@@ -197,24 +197,13 @@ function whereIs(f){
   const [sid,sec]=f.subject.split(':'),s=subOf(sid);
   return s?[s.name,secsOf(s).find(x=>x.id===sec)?.name].filter(Boolean).join(' · '):'';
 }
-/* رابط تنزيل مباشر لملفات جوجل درايف عشان تتفتح من غير نت */
-function downloadUrl(u){
-  if(!safe(u))return '';
-  let m=u.match(/^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\/d\/([\w-]{20,})/);
-  if(m)return 'https://docs.google.com/'+m[1]+'/d/'+m[2]+(m[1]==='presentation'?'/export/pdf':'/export?format=pdf');
-  m=u.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]{20,})/);
-  if(!m)return '';
-  const key=u.match(/[?&]resourcekey=([\w-]+)/);
-  return 'https://drive.google.com/uc?export=download&id='+m[1]+(key?'&resourcekey='+key[1]:'');
-}
 function fileCard(f,showWhere){
-  const dl=downloadUrl(f.url);
   const link=el('a',{className:'tap',href:safe(f.url)?f.url:'#',target:'_blank',rel:'noopener'},
     ico(f.kind==='video'?'play':f.kind==='link'?'link':'file',f.kind==='pdf'?'var(--red)':'var(--blue)'),
     body(f.name,el('span',{className:'mute small',dir:'auto',textContent:[showWhere?whereIs(f):KINDS[f.kind],f.size,f.at?new Date(f.at).toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join(' • ')}),
       f.desc?txt('span',f.desc,'small'):null));
   if(f.desc)link.querySelector('.t>.small:last-child').style.display='block';
-  return card('f'+f.id,el('div',{},el('div',{className:'top'},link,markBtn('f:'+f.id)),dl?el('a',{className:'dl',href:dl,target:'_blank',rel:'noopener',textContent:'⬇ تنزيل على الموبايل'}):null),fileFields(f),x=>upd('files',f.id,x),()=>del('files',f.id));
+  return card('f'+f.id,el('div',{className:'top'},link,markBtn('f:'+f.id)),fileFields(f),x=>upd('files',f.id,x),()=>del('files',f.id));
 }
 function subjectCard(s,showWhere){
   const meta=el('span',{},s.code?badge(s.code):null,el('span',{className:'mute small',textContent:[s.credits?s.credits+' ساعات':'',filesOf(s.id).length+' ملف',showWhere?yearOf(s.year)?.name:''].filter(Boolean).join(' • ')}));
@@ -418,14 +407,19 @@ try{
   const fire=app.initializeApp(config);
   fs=F.initializeFirestore(fire,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
   auth=A.getAuth(fire);
-  A.onAuthStateChanged(auth,u=>{editing=u?.email===ADMIN;render()});
+  A.onAuthStateChanged(auth,u=>{const is=u?.email===ADMIN;if(is!==editing){editing=is;render()}});
   const ready=new Set();
+  /* مقارنة من غير ما ترتيب العناصر أو الحقول يفرق */
+  const sorted=(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:1)):v;
+  const same=list=>JSON.stringify([...list].sort((a,b)=>a.id<b.id?-1:1),sorted);
   const slow=setTimeout(()=>say('التحميل متأخر. تأكد من الإنترنت.'),10000);
   for(const k in data)db.collection(k).onSnapshot(s=>{
-    if(!(s.stale&&data[k].length))data[k]=s.docs.map(d=>({...d.data(),id:d.id}));ready.add(k);
+    const before=same(data[k]);if(!(s.stale&&data[k].length))data[k]=s.docs.map(d=>({...d.data(),id:d.id}));ready.add(k);
+    const changed=before!==same(data[k]);
     if(ready.size<4)return;
     clearTimeout(slow);store('cache',data);
-    if(!loaded){loaded=true;say('')}
+    if(!loaded){loaded=true;say('');render();return}
+    else if(!changed)return;
     if(tab!=='admin'||editing)render();
   },e=>{clearTimeout(slow);say('تعذر تحميل البيانات. ('+e.code+')')});
 }catch(e){if(!loaded)$('view').replaceChildren(el('p',{textContent:'تعذر فتح البرنامج. أول مرة محتاجة إنترنت. ('+e.message+')'}))}
