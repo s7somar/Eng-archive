@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>أرشيف الهندسة</title>
+<title>Eng.S7s</title>
 <meta name="theme-color" content="#0a0e1a">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png?v=2">
+<link rel="apple-touch-icon" href="icon-192.png?v=2">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
 body{margin:0}[hidden]{display:none!important}
@@ -61,6 +62,7 @@ nav button{border:0;background:none;padding:10px 0 8px;font-size:.78rem;color:va
 nav button[aria-current=page]{color:var(--amber);font-weight:800}
 #msg{position:fixed;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:16px;right:16px;margin:auto;max-width:528px;background:var(--red);color:var(--on);font-weight:700;border-radius:14px;padding:8px 14px;z-index:5}
 #msg:empty{display:none}
+.dl{display:block;text-align:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:14px;color:var(--blue);text-decoration:none;font-weight:700}
 </style>
 </head>
 <body>
@@ -89,7 +91,7 @@ const put=async(col,id,value)=>{online();await F.setDoc(ref(col),{items:{[id]:va
 const db={collection:col=>({
   add:d=>put(col,newId(),d),
   doc:id=>({set:d=>put(col,id,d),update:d=>put(col,id,d),delete:async()=>{online();await F.updateDoc(ref(col),{['items.'+id]:F.deleteField()})}}),
-  onSnapshot:(next,error)=>F.onSnapshot(ref(col),s=>next({docs:Object.entries(s.data()?.items||{}).map(([id,d])=>({id,data:()=>d}))}),error)
+  onSnapshot:(next,error)=>F.onSnapshot(ref(col),s=>next({stale:!!s.metadata?.fromCache&&!s.data(),docs:Object.entries(s.data()?.items||{}).map(([id,d])=>({id,data:()=>d}))}),error)
 })};
 const $=id=>document.getElementById(id);
 const data={departments:[],subjects:[],files:[],site:[]};
@@ -117,7 +119,23 @@ const safe=u=>/^https:\/\/\S+$/i.test(u||'');
 const filesOf=sid=>data.files.filter(f=>f.subject.startsWith(sid+':'));
 const subsIn=(year,dept,term)=>byTime(data.subjects.filter(s=>s.year===year&&(dept===null||s.dept===dept)&&(!term||s.term===term)));
 
-function change(fn){open=armed=null;done='';say('');fn();render();scrollTo(0,0)}
+/* زرار الرجوع بتاع الموبايل يرجّع صفحة جوه البرنامج */
+const snap=()=>({tab,adminPage,path:{...path}});
+const where=s=>JSON.stringify([s.tab,s.adminPage,s.path.year,s.path.dept,s.path.sub,s.path.projects].map(x=>x||''));
+const trail=[{tab:'home',adminPage:'',path:{}}];let skip=0;
+function change(fn){
+  open=armed=null;done='';say('');trail[trail.length-1]=snap();fn();
+  const now=snap();
+  if(where(now)!==where(trail[trail.length-1])){
+    if(trail.length>1&&where(now)===where(trail[trail.length-2])){trail.pop();skip++;history.back()}
+    else{trail.push(now);history.pushState(null,'')}
+  }
+  render();scrollTo(0,0)}
+addEventListener('popstate',()=>{
+  if(skip){skip--;return}
+  if(trail.length<2)return;
+  trail.pop();const s=trail[trail.length-1];
+  tab=s.tab;adminPage=s.adminPage;path={...s.path};open=armed=null;done='';say('');render();scrollTo(0,0)});
 const btn=(text,fn,cls='')=>el('button',{type:'button',textContent:text,onclick:fn,className:cls});
 const goto=p=>change(()=>{tab='home';path=p});
 const tap=(fn,...kids)=>el('button',{type:'button',className:'tap',onclick:fn},...kids);
@@ -179,13 +197,24 @@ function whereIs(f){
   const [sid,sec]=f.subject.split(':'),s=subOf(sid);
   return s?[s.name,secsOf(s).find(x=>x.id===sec)?.name].filter(Boolean).join(' · '):'';
 }
+/* رابط تنزيل مباشر لملفات جوجل درايف عشان تتفتح من غير نت */
+function downloadUrl(u){
+  if(!safe(u))return '';
+  let m=u.match(/^https:\/\/docs\.google\.com\/(document|presentation|spreadsheets)\/d\/([\w-]{20,})/);
+  if(m)return 'https://docs.google.com/'+m[1]+'/d/'+m[2]+(m[1]==='presentation'?'/export/pdf':'/export?format=pdf');
+  m=u.match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]{20,})/);
+  if(!m)return '';
+  const key=u.match(/[?&]resourcekey=([\w-]+)/);
+  return 'https://drive.google.com/uc?export=download&id='+m[1]+(key?'&resourcekey='+key[1]:'');
+}
 function fileCard(f,showWhere){
+  const dl=downloadUrl(f.url);
   const link=el('a',{className:'tap',href:safe(f.url)?f.url:'#',target:'_blank',rel:'noopener'},
     ico(f.kind==='video'?'play':f.kind==='link'?'link':'file',f.kind==='pdf'?'var(--red)':'var(--blue)'),
     body(f.name,el('span',{className:'mute small',dir:'auto',textContent:[showWhere?whereIs(f):KINDS[f.kind],f.size,f.at?new Date(f.at).toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'}):''].filter(Boolean).join(' • ')}),
       f.desc?txt('span',f.desc,'small'):null));
   if(f.desc)link.querySelector('.t>.small:last-child').style.display='block';
-  return card('f'+f.id,el('div',{className:'top'},link,markBtn('f:'+f.id)),fileFields(f),x=>upd('files',f.id,x),()=>del('files',f.id));
+  return card('f'+f.id,el('div',{},el('div',{className:'top'},link,markBtn('f:'+f.id)),dl?el('a',{className:'dl',href:dl,target:'_blank',rel:'noopener',textContent:'⬇ تنزيل على الموبايل'}):null),fileFields(f),x=>upd('files',f.id,x),()=>del('files',f.id));
 }
 function subjectCard(s,showWhere){
   const meta=el('span',{},s.code?badge(s.code):null,el('span',{className:'mute small',textContent:[s.credits?s.credits+' ساعات':'',filesOf(s.id).length+' ملف',showWhere?yearOf(s.year)?.name:''].filter(Boolean).join(' • ')}));
@@ -298,6 +327,7 @@ function savedView(v){
 function login(v){
   pageHead(v,'الأدمن','لمسؤولي البرنامج');
   v.append(form('login',[{id:'email',type:'email',label:'الإيميل'},{id:'pass',type:'password',label:'الباسورد'}],async x=>{
+    if(!auth)throw {user:'لسه بيحمّل، استنى ثانية وجرب تاني.'};
     try{await A.signInWithEmailAndPassword(auth,x.email,x.pass)}
     catch(e){throw {user:e.code==='auth/network-request-failed'?'مفيش إنترنت.':e.code==='auth/too-many-requests'?'محاولات كتير، استنى شوية.':'الإيميل أو الباسورد غلط.'}}
     editing=true;adminPage=''},'دخول',false));
@@ -379,6 +409,9 @@ for(const [id,[ic,label]] of Object.entries(TABS)){
   b.dataset.tab=id;document.querySelector('nav .wrap').append(b);
 }
 
+/* نعرض آخر نسخة محفوظة على طول، والتحديث يوصل بعدها */
+try{const c=JSON.parse(localStorage.getItem('cache'));if(c&&Object.keys(data).every(k=>Array.isArray(c[k]))){Object.assign(data,c);loaded=true;say('');render()}}catch{}
+
 try{
   const [app,a,f]=await Promise.all(['app','auth','firestore'].map(n=>import(V+'firebase-'+n+'.js')));
   A=a;F=f;
@@ -389,12 +422,13 @@ try{
   const ready=new Set();
   const slow=setTimeout(()=>say('التحميل متأخر. تأكد من الإنترنت.'),10000);
   for(const k in data)db.collection(k).onSnapshot(s=>{
-    data[k]=s.docs.map(d=>({...d.data(),id:d.id}));ready.add(k);
+    if(!(s.stale&&data[k].length))data[k]=s.docs.map(d=>({...d.data(),id:d.id}));ready.add(k);
     if(ready.size<4)return;
-    if(!loaded){loaded=true;clearTimeout(slow);say('')}
+    clearTimeout(slow);store('cache',data);
+    if(!loaded){loaded=true;say('')}
     if(tab!=='admin'||editing)render();
   },e=>{clearTimeout(slow);say('تعذر تحميل البيانات. ('+e.code+')')});
-}catch(e){$('view').replaceChildren(el('p',{textContent:'تعذر فتح البرنامج. أول مرة محتاجة إنترنت. ('+e.message+')'}))}
+}catch(e){if(!loaded)$('view').replaceChildren(el('p',{textContent:'تعذر فتح البرنامج. أول مرة محتاجة إنترنت. ('+e.message+')'}))}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 
