@@ -63,6 +63,10 @@ nav button[aria-current=page]{color:var(--amber);font-weight:800}
 #msg{position:fixed;bottom:calc(86px + env(safe-area-inset-bottom,0px));left:16px;right:16px;margin:auto;max-width:528px;background:var(--red);color:var(--on);font-weight:700;border-radius:14px;padding:8px 14px;z-index:5}
 #msg:empty{display:none}
 html{scrollbar-width:none}::-webkit-scrollbar{display:none}
+.news-text{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+.news-frame{overflow:auto;max-height:80vh;margin-top:10px;border-radius:14px}
+.news-img{display:block;width:100%;border-radius:14px}.news-frame.zoom .news-img{width:250%;max-width:none}
+.news-link{display:block;text-align:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:14px;color:var(--blue);text-decoration:none;font-weight:700}
 </style>
 </head>
 <body>
@@ -121,7 +125,7 @@ const subsIn=(year,dept,term)=>byTime(data.subjects.filter(s=>s.year===year&&(de
 
 /* زرار الرجوع بتاع الموبايل يرجّع صفحة جوه البرنامج */
 const snap=()=>({tab,adminPage,path:{...path}});
-const where=s=>JSON.stringify([s.tab,s.adminPage,s.path.year,s.path.dept,s.path.sub,s.path.projects].map(x=>x||''));
+const where=s=>JSON.stringify([s.tab,s.adminPage,s.path.year,s.path.dept,s.path.sub,s.path.projects,s.path.news].map(x=>x||''));
 const trail=[{tab:'home',adminPage:'',path:{}}];let skip=0;
 function change(fn){
   open=armed=null;done='';say('');trail[trail.length-1]=snap();fn();
@@ -220,6 +224,78 @@ async function upload(field,file){
     if(url.length>400000)throw {user:'الصورة كبيرة، اختار صورة أصغر.'};await setSite({[field]:url})});
 }
 /* الصفحات */
+/* المتصلين الآن: كل جهاز فاتح البرنامج يسجل وقته كل دقيقتين، والأدمن بس يقدر يعدهم */
+let live=null,lastBeat=0;
+const liveText=()=>'🟢 المتصلين الآن: '+(live===null?'…':live.toLocaleString('ar-EG'));
+const liveLine=()=>el('p',{className:'card live',textContent:liveText()});
+const paintLive=()=>document.querySelectorAll('.live').forEach(e=>e.textContent=liveText());
+function beat(){
+  if(!fs||!navigator.onLine||document.visibilityState!=='visible'||Date.now()-lastBeat<60000)return Promise.resolve();
+  lastBeat=Date.now();
+  let id;try{id=JSON.parse(localStorage.getItem('device'))}catch{}
+  if(!id){id=newId();store('device',id)}
+  return F.setDoc(F.doc(fs,'online',id),{at:F.serverTimestamp()}).catch(()=>{});
+}
+async function countLive(){
+  if(!editing||!fs||!navigator.onLine||document.visibilityState!=='visible')return;
+  try{await beat();
+    const q=F.query(F.collection(fs,'online'),F.where('at','>',F.Timestamp.fromMillis(Date.now()-180000)));
+    live=(await F.getCountFromServer(q)).data().count}catch{live=null}
+  paintLive();
+}
+/* أخبار الكلية: كل خبر مستند لوحده عشان الصور ما تزحمش، ومش بتتحمل غير لما الصفحة تتفتح */
+let news=null,newsOn=false,newsImg=null;
+function watchNews(){
+  if(newsOn||!fs)return;newsOn=true;
+  F.onSnapshot(F.query(F.collection(fs,'news'),F.orderBy('at','desc'),F.limit(30)),s=>{
+    if(s.metadata?.fromCache&&!s.docs.length&&navigator.onLine)return;
+    news=s.docs.map(d=>({...d.data(),id:d.id}));if(tab==='home'&&path.news)render();
+  },e=>{newsOn=false;say('تعذر تحميل الأخبار. ('+e.code+')')});
+}
+async function newsPicture(file){
+  let url='';
+  for(let max=1400;max>=500;max-=150){url=await shrink(file,max,'image/jpeg');if(url.length<=300000)return url}
+  throw {user:'الصورة كبيرة، اختار صورة أصغر.'};
+}
+function newsForm(n){
+  const key=n?'n'+n.id:'newnews';
+  const input=(id,label,value,extra={})=>{const i=el(extra.multi?'textarea':'input',{id:key+'-'+id,value:value||'',dir:id==='url'?'ltr':'auto',placeholder:extra.hint||''});if(extra.multi)i.rows=5;return [i,el('label',{},label,i)]};
+  const [title,l1]=input('title','عنوان الخبر',n?.title,{hint:'جدول امتحانات الترم الأول'});
+  const [text,l2]=input('text','التفاصيل (اختياري)',n?.text,{multi:true});
+  const [url,l3]=input('url','رابط ملف (اختياري)',n?.url,{hint:'https://'});
+  const image=()=>newsImg===null?n?.image||'':newsImg;
+  const preview=el('div');
+  const paint=()=>preview.replaceChildren(...(image()?[el('img',{className:'news-img',src:image(),alt:'صورة الخبر'}),btn('إزالة الصورة',()=>{newsImg='';paint()},'red')]:[]));
+  paint();
+  const go=el('button',{className:'big blue',textContent:n?'حفظ':'نشر الخبر'});
+  const pick=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',onchange:async e=>{const f=e.target.files[0];if(!f)return;go.disabled=true;await run(async()=>{newsImg=await newsPicture(f)});go.disabled=false;render()}});
+  const node=el('form',{noValidate:true},l1,l2,el('label',{className:'card',style:'display:block'},'صورة (اختياري)',pick),preview,l3,go,btn('إلغاء',()=>change(()=>{})));
+  node.onsubmit=async e=>{e.preventDefault();
+    const x={title:title.value.trim(),text:text.value.trim(),url:url.value.trim(),image:image(),at:n?.at||Date.now()};
+    if(!x.title)return say('اكتب: عنوان الخبر');
+    if(x.url&&!safe(x.url))return say('الرابط لازم يبدأ بـ https:// ومن غير مسافات');
+    go.disabled=true;
+    if(await run(async()=>{online();await F.setDoc(F.doc(fs,'news',n?.id||newId()),x)})){open=armed=null;newsImg=null;[title,text,url].forEach(i=>{const now=$(i.id);if(now)now.value=''});render()}else go.disabled=false;};
+  return node;
+}
+function newsCard(n){
+  if(open==='n'+n.id)return newsForm(n);
+  const frame=n.image?el('div',{className:'news-frame'},el('img',{className:'news-img',src:n.image,alt:n.title,onclick:()=>frame.classList.toggle('zoom')})):null;
+  const acts=editing?el('div',{className:'acts'},btn('تعديل',()=>change(()=>{open='n'+n.id;newsImg=null})),
+    btn(armed==='n'+n.id?'اضغط للتأكيد':'حذف',async()=>{if(armed!=='n'+n.id){armed='n'+n.id;render();return}armed=null;await run(async()=>{online();await F.deleteDoc(F.doc(fs,'news',n.id))});render()},'red')):null;
+  return el('div',{className:'card'},txt('h3',n.title),
+    el('p',{className:'mute small',textContent:new Date(n.at).toLocaleDateString('ar-EG',{day:'numeric',month:'long',year:'numeric'})}),
+    n.text?txt('p',n.text,'news-text'):null,frame,
+    safe(n.url)?el('a',{className:'news-link',href:n.url,target:'_blank',rel:'noopener',textContent:'فتح الملف'}):null,acts);
+}
+function newsPage(v){
+  watchNews();
+  pageHead(v,'أخبار الكلية','مؤتمرات وجداول وإعلانات',()=>{path={}});
+  if(editing)v.append(open==='newnews'?newsForm():btn('＋ إضافة خبر',()=>change(()=>{open='newnews';newsImg=null}),'big amber'));
+  if(!news)return empty(v,'جاري تحميل الأخبار…');
+  news.forEach(n=>v.append(newsCard(n)));
+  if(!news.length)empty(v,'لا توجد أخبار بعد.');
+}
 function home(v){
   const s=site();
   const slot=(id,cls,alt)=>id?el('img',{className:cls,src:id,alt}):editing?el('div',{className:cls,textContent:alt}):null;
@@ -231,12 +307,14 @@ function home(v){
   if(s.team)v.append(el('p',{className:'team',textContent:s.team}));
   const stat=(color,n,label)=>el('div',{},el('i',{style:'background:'+color}),el('b',{textContent:n}),el('span',{className:'mute small',textContent:label}));
   v.append(el('div',{className:'stats'},stat('var(--blue)',data.subjects.length,'مادة'),stat('var(--amber)',data.files.length,'ملف'),stat('var(--green)',editing?'ON':'OFF','الأدمن')));
+  if(editing)v.append(liveLine());
   v.append(el('h2',{textContent:'تصفح حسب السنة'}),el('p',{className:'mute small',style:'margin-bottom:12px',textContent:'السنة ← القسم ← الترم ← المادة'}));
   adder(v,'إضافة سنة','newyear',yearFields(),x=>setSite({years:[...years(),{...x,id:'y'+Date.now()}]}));
   years().forEach((y,i)=>{const color=COLORS[i%COLORS.length];
     v.append(card('y'+y.id,tap(()=>goto({year:y.id}),ico('cap',color),body(y.name,txt('span',y.desc||'','mute small'),el('span',{style:'display:block'},badge(subsIn(y.id,null).length+' مادة'),y.noDept?null:badge('الأقسام'))),icon('next')),
       yearFields(y),x=>setSite({years:years().map(o=>o.id===y.id?{...o,...x}:o)}),()=>delYear(y.id),'year','--c:'+color))});
   v.append(el('div',{className:'card'},tap(()=>goto({projects:true}),ico('factory','var(--green)'),body('مشروعات التخرج',el('span',{className:'mute small',textContent:'مشروعات كل قسم'})),icon('next'))));
+  v.append(el('div',{className:'card'},tap(()=>goto({news:true}),ico('file','var(--amber)'),body('أخبار الكلية',el('span',{className:'mute small',textContent:'إعلانات وجداول ومؤتمرات'})),icon('next'))));
 }
 function deptGrid(v,pickDept,count){
   adder(v,'إضافة قسم','newdept',deptFields(),x=>add('departments',x));
@@ -247,6 +325,7 @@ function deptGrid(v,pickDept,count){
   if(!data.departments.length)empty(v,'لم تتم إضافة أقسام بعد.');
 }
 function browse(v){
+  if(path.news)return newsPage(v);
   if(path.projects){
     const d=deptOf(path.dept);
     if(!d){pageHead(v,'مشروعات التخرج','اختر القسم',()=>{path={}});return deptGrid(v,d=>goto({projects:true,dept:d.id}),d=>data.files.filter(f=>f.subject==='projects_'+d.id).length+' مشروع')}
@@ -317,7 +396,7 @@ function login(v){
     if(!auth)throw {user:'لسه بيحمّل، استنى ثانية وجرب تاني.'};
     try{await A.signInWithEmailAndPassword(auth,x.email,x.pass)}
     catch(e){throw {user:e.code==='auth/network-request-failed'?'مفيش إنترنت.':e.code==='auth/too-many-requests'?'محاولات كتير، استنى شوية.':'الإيميل أو الباسورد غلط.'}}
-    editing=true;adminPage=''},'دخول',false));
+    editing=true;adminPage='';countLive()},'دخول',false));
 }
 /* نسخة احتياطية */
 function backup(){
@@ -367,6 +446,7 @@ function admin(v){
   const n=(a,l,c)=>el('div',{},el('b',{textContent:a,style:'color:'+c}),el('span',{className:'mute small',textContent:l}));
   v.append(el('div',{className:'card'},el('div',{className:'top'},ico('shield','var(--green)'),el('div',{},el('h3',{textContent:'وضع الأدمن مفتوح'}),el('p',{className:'mute small',textContent:'تقدر تضيف وتعدل وتحذف من أي صفحة.'}))),
     el('div',{className:'stats'},n(data.files.length,'ملف','var(--amber)'),n(data.subjects.length,'مادة','var(--blue)'),n(data.departments.length,'قسم','var(--green)'))));
+  v.append(liveLine());
   const go=(t,p,c)=>v.append(btn(t,()=>change(()=>{adminPage=p}),'big '+c));
   go('إدارة الأقسام','depts','blue');go('إدارة المواد','subjects','blue');go('رفع مادة جديدة','upload','amber');
   v.append(btn('تصفح الأرشيف',()=>goto({}),'big'));
@@ -405,7 +485,10 @@ try{
   const fire=app.initializeApp(config);
   fs=F.initializeFirestore(fire,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
   auth=A.getAuth(fire);
-  A.onAuthStateChanged(auth,u=>{const is=u?.email===ADMIN;if(is!==editing){editing=is;render()}});
+  if(path.news)watchNews();
+  A.onAuthStateChanged(auth,u=>{const is=u?.email===ADMIN;if(is!==editing){editing=is;render();countLive()}});
+  beat();setInterval(beat,120000);setInterval(countLive,60000);
+  document.addEventListener('visibilitychange',()=>{beat();countLive()});
   const ready=new Set();
   /* مقارنة من غير ما ترتيب العناصر أو الحقول يفرق */
   const sorted=(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:1)):v;
